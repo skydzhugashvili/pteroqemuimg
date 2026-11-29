@@ -1,0 +1,232 @@
+{
+    "_comment": "DO NOT EDIT: FILE GENERATED AUTOMATICALLY BY PTERODACTYL PANEL - PTERODACTYL.IO",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-11-27T19:45:00-07:00",
+    "name": "Proxmox VE (QEMU/KVM)",
+    "author": "admin@example.com",
+    "description": "Runs Proxmox VE (or any x86_64 ISO) in a real QEMU/KVM virtual machine with UEFI. CPU (100% = 1 core), RAM and a user-set disk size are passed to the VM. The primary allocation forwards to the Proxmox web UI (8006); a second allocation serves a Guacamole web VNC console that is live before the VM powers on. Requires /dev/kvm inside the container (KVM-capable Wings + /dev/kvm mount).",
+    "features": null,
+    "docker_images": {
+        "Proxmox QEMU (Ubuntu 24.04)": "ghcr.io/CHANGE-ME/pterodactyl-pve-qemu:latest"
+    },
+    "file_denylist": [],
+    "startup": "bash /opt/pve-vm/vm/start.sh",
+    "config": {
+        "files": "{}",
+        "startup": "{\"done\": \"VM is running.\"}",
+        "logs": "{}",
+        "stop": "shutdown"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\r\n# Proxmox VE egg - install script (runs once, in the installer container)\r\napt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq curl ca-certificates >/dev/null 2>&1\r\ncd /mnt/server || exit 1\r\nmkdir -p iso vm\r\necho \"[install] Folders: iso/ (put ISOs here)  vm/ (disk + UEFI NVRAM)\"\r\n\r\nif [ \"${ATTACH_ISO,,}\" != \"false\" ] && [ -n \"${ISO_URL}\" ] && ! ls iso/*.iso >/dev/null 2>&1; then\r\n  name=$(basename -- \"${ISO_URL%%\\?*}\"); [[ \"$name\" =~ \\.iso$ ]] || name=\"installer.iso\"\r\n  echo \"[install] Downloading ${ISO_URL}\"\r\n  if curl -fL --retry 3 -C - --progress-bar -o \"iso/${name}.part\" \"${ISO_URL}\"; then\r\n    if [ -n \"${ISO_SHA256}\" ]; then\r\n      echo \"${ISO_SHA256,,}  iso/${name}.part\" | sha256sum -c --status || { echo \"[install] SHA256 mismatch - deleting download\"; rm -f \"iso/${name}.part\"; exit 1; }\r\n      echo \"[install] SHA256 OK\"\r\n    fi\r\n    mv \"iso/${name}.part\" \"iso/${name}\"\r\n    touch vm/.iso_downloaded\r\n  else\r\n    echo \"[install] Download failed - it will be retried (and resumed) on first start.\"\r\n  fi\r\nfi\r\necho \"[install] Done. Start the server and open the web VNC port to install Proxmox.\"\r\n",
+            "container": "ghcr.io/pterodactyl/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Disk Size (GB)",
+            "description": "Size of the VM disk in GB. 1024 = 1 TB. Thin-provisioned (only uses what Proxmox writes). Can be increased later (restart to apply), never shrunk. Keep this server's disk limit above this value + ISO size.",
+            "env_variable": "DISK_SIZE_GB",
+            "default_value": "64",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|min:8|max:262144",
+            "field_type": "text"
+        },
+        {
+            "name": "Web VNC Port",
+            "description": "Port for the browser VNC console. Must be one of this server's allocations (NOT the primary port - that one is the Proxmox web UI). Open http://<node-ip>:<this port>.",
+            "env_variable": "WEB_VNC_PORT",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:1,65535",
+            "field_type": "text"
+        },
+        {
+            "name": "Web VNC Username",
+            "description": "Login name for the web VNC console.",
+            "env_variable": "WEB_VNC_USER",
+            "default_value": "admin",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|regex:/^[A-Za-z0-9._-]{1,32}$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Web VNC Password",
+            "description": "Login password for the web VNC console (min 8 characters).",
+            "env_variable": "WEB_VNC_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|min:8|max:128",
+            "field_type": "text"
+        },
+        {
+            "name": "Wait For VNC Viewer",
+            "description": "true = keep the VM powered off (VNC already live) until someone opens the console, so you see the very first frame. Type 'boot' in the console to skip.",
+            "env_variable": "WAIT_FOR_VNC_CLIENT",
+            "default_value": "false",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:true,false",
+            "field_type": "text"
+        },
+        {
+            "name": "Boot Delay (seconds)",
+            "description": "Seconds the VM waits at power-on with VNC already running (used when Wait For VNC Viewer is false).",
+            "env_variable": "BOOT_DELAY",
+            "default_value": "5",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:0,300",
+            "field_type": "text"
+        },
+        {
+            "name": "Raw VNC Port (optional)",
+            "description": "Optional extra allocation for a desktop VNC client (TigerVNC, RealVNC...). Leave empty to disable.",
+            "env_variable": "RAW_VNC_PORT",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|integer|between:1,65535",
+            "field_type": "text"
+        },
+        {
+            "name": "Raw VNC Password",
+            "description": "Password for the raw VNC port (max 8 characters - VNC protocol limit). Empty = random each boot (type 'vncpass' in the console to see it).",
+            "env_variable": "VNC_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:8",
+            "field_type": "text"
+        },
+        {
+            "name": "Proxmox Web UI Port (in VM)",
+            "description": "Port inside the VM that the primary allocation forwards to. Proxmox uses 8006.",
+            "env_variable": "PVE_GUEST_PORT",
+            "default_value": "8006",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:1,65535",
+            "field_type": "text"
+        },
+        {
+            "name": "Extra Port Forwards",
+            "description": "Optional. Comma-separated hostport:guestport[/udp], e.g. 25565:25565,30000:30000/udp. Each host port must be an allocation on this server.",
+            "env_variable": "EXTRA_PORT_FORWARDS",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:512|regex:/^[0-9:,\\/a-z ]*$/",
+            "field_type": "text"
+        },
+        {
+            "name": "ISO Download URL",
+            "description": "Downloaded once into iso/ if no ISO is there. You can instead upload your own .iso into iso/ with SFTP.",
+            "env_variable": "ISO_URL",
+            "default_value": "https://enterprise.proxmox.com/iso/proxmox-ve_9.2-1.iso",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:1024",
+            "field_type": "text"
+        },
+        {
+            "name": "ISO SHA256",
+            "description": "Optional checksum for the downloaded ISO. Clear it if you change the URL.",
+            "env_variable": "ISO_SHA256",
+            "default_value": "4e88fe416df9b527624a175f24c9aa07c714d3332afb1ee3dbf3879573ef2c6c",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|regex:/^[A-Fa-f0-9]{64}$/",
+            "field_type": "text"
+        },
+        {
+            "name": "ISO File",
+            "description": "Which file in iso/ to boot. Empty = first .iso found.",
+            "env_variable": "ISO_FILE",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:255",
+            "field_type": "text"
+        },
+        {
+            "name": "Attach ISO",
+            "description": "auto = attach the ISO as a CD (disk boots first once installed). false = no ISO (stops the auto-download too).",
+            "env_variable": "ATTACH_ISO",
+            "default_value": "auto",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:auto,false",
+            "field_type": "text"
+        },
+        {
+            "name": "Secure Boot",
+            "description": "UEFI Secure Boot with Microsoft keys (Proxmox 8.1+ supports it). Switching keeps a separate NVRAM file.",
+            "env_variable": "SECURE_BOOT",
+            "default_value": "false",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:true,false",
+            "field_type": "text"
+        },
+        {
+            "name": "RAM Overhead (MB)",
+            "description": "Subtracted from the server memory limit for QEMU/guacd itself. Guest RAM = limit - this.",
+            "env_variable": "RAM_OVERHEAD_MB",
+            "default_value": "384",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "required|integer|between:128,16384",
+            "field_type": "text"
+        },
+        {
+            "name": "CPU Cores Override",
+            "description": "Admin only. Empty = take the cores from the CPU limit (100% = 1 core, 6400% = 64).",
+            "env_variable": "CPU_CORES_OVERRIDE",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "nullable|integer|between:1,1024",
+            "field_type": "text"
+        },
+        {
+            "name": "Disk Cache Mode",
+            "description": "Admin only. writeback (fast, default) | none | writethrough | directsync | unsafe.",
+            "env_variable": "DISK_CACHE",
+            "default_value": "writeback",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|string|in:none,writeback,writethrough,directsync,unsafe",
+            "field_type": "text"
+        },
+        {
+            "name": "Shutdown Timeout (seconds)",
+            "description": "How long Stop waits for Proxmox to shut down cleanly before forcing power off.",
+            "env_variable": "SHUTDOWN_TIMEOUT",
+            "default_value": "120",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "required|integer|between:5,900",
+            "field_type": "text"
+        },
+        {
+            "name": "Allow Without KVM",
+            "description": "Admin only. true = boot with software emulation if /dev/kvm is missing (extremely slow).",
+            "env_variable": "ALLOW_NO_KVM",
+            "default_value": "false",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|string|in:true,false",
+            "field_type": "text"
+        }
+    ]
+}

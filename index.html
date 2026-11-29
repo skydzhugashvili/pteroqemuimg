@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__VM_NAME__ – console</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #bar { height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: #1d1f23; border-bottom: 1px solid #2c2f35; }
+  #bar .name { font-weight: 600; margin-right: 8px; }
+  #bar button { background: #2c2f35; color: #ddd; border: 1px solid #3a3e46; border-radius: 4px; padding: 4px 10px; cursor: pointer; font: inherit; }
+  #bar button:hover { background: #3a3e46; }
+  #bar label { display: flex; align-items: center; gap: 4px; margin-left: 6px; }
+  #status { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  #dot { width: 9px; height: 9px; border-radius: 50%; background: #c33; }
+  #dot.ok { background: #3c3; } #dot.wait { background: #ca3; }
+  #screen { position: absolute; top: 36px; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; outline: none; }
+  #display { cursor: none; }
+  #display > div { margin: 0 auto; }
+  #msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #888; text-align: center; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span class="name">__VM_NAME__</span>
+  <button id="cad" title="Send Ctrl+Alt+Delete">Ctrl+Alt+Del</button>
+  <button id="paste" title="Type the text from your clipboard into the VM">Type clipboard</button>
+  <button id="fs">Fullscreen</button>
+  <label><input type="checkbox" id="fit" checked> Fit to window</label>
+  <span id="status"><span id="dot"></span><span id="stext">connecting…</span></span>
+</div>
+<div id="screen" tabindex="0"><div id="display"></div><div id="msg">Connecting…</div></div>
+
+<script src="guacamole-common.js"></script>
+<script>
+(function () {
+  const screenEl = document.getElementById('screen');
+  const displayEl = document.getElementById('display');
+  const msg = document.getElementById('msg');
+  const dot = document.getElementById('dot');
+  const stext = document.getElementById('stext');
+  const fitBox = document.getElementById('fit');
+  let client = null, display = null, retry = null;
+
+  function status(text, cls) { stext.textContent = text; dot.className = cls || ''; }
+
+  function rescale() {
+    if (!display || !display.getWidth()) return;
+    if (fitBox.checked) {
+      const s = Math.min(screenEl.clientWidth / display.getWidth(), screenEl.clientHeight / display.getHeight());
+      display.scale(s > 0 ? s : 1);
+    } else display.scale(1);
+  }
+
+  async function connect() {
+    clearTimeout(retry);
+    status('connecting…', 'wait');
+    let token;
+    try {
+      const r = await fetch('token', { cache: 'no-store', credentials: 'same-origin' });
+      token = (await r.json()).token;
+    } catch (e) { status('server unreachable', ''); retry = setTimeout(connect, 3000); return; }
+
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const base = location.pathname.replace(/[^/]*$/, '');
+    const tunnel = new Guacamole.WebSocketTunnel(proto + location.host + base + 'tunnel');
+    client = new Guacamole.Client(tunnel);
+    display = client.getDisplay();
+    displayEl.innerHTML = '';
+    displayEl.appendChild(display.getElement());
+    display.onresize = rescale;
+
+    client.onstatechange = (s) => {
+      // 0 idle,1 connecting,2 waiting,3 connected,4 disconnecting,5 disconnected
+      if (s === 3) { status('connected', 'ok'); msg.style.display = 'none'; screenEl.focus(); }
+      else if (s === 5) {
+        status('disconnected – retrying', '');
+        msg.style.display = ''; msg.textContent = 'Disconnected. Reconnecting…';
+        retry = setTimeout(connect, 2000);
+      }
+    };
+    client.onerror = (err) => { console.warn('guac error', err); msg.style.display = ''; msg.textContent = 'Error: ' + (err.message || err.code); };
+
+    // Mouse
+    const mouse = new Guacamole.Mouse(display.getElement());
+    const sendMouse = (st) => {
+      const sc = display.getScale();
+      const s = new Guacamole.Mouse.State(st.x / sc, st.y / sc, st.left, st.middle, st.right, st.up, st.down);
+      client.sendMouseState(s, true);
+    };
+    mouse.onEach(['mousedown', 'mouseup', 'mousemove'], (e) => sendMouse(e.state));
+    display.showCursor(false);
+    if (Guacamole.Mouse.Touchscreen) {
+      const touch = new Guacamole.Mouse.Touchscreen(display.getElement());
+      touch.onEach(['mousedown', 'mousemove', 'mouseup'], (e) => sendMouse(e.state));
+    }
+
+    const w = Math.max(640, screenEl.clientWidth), h = Math.max(480, screenEl.clientHeight);
+    client.connect('token=' + encodeURIComponent(token) + '&width=' + w + '&height=' + h + '&dpi=96');
+  }
+
+  // Keyboard (only while the console has focus)
+  const kb = new Guacamole.Keyboard(screenEl);
+  kb.onkeydown = (k) => { if (client) client.sendKeyEvent(1, k); return false; };
+  kb.onkeyup = (k) => { if (client) client.sendKeyEvent(0, k); };
+  screenEl.addEventListener('mousedown', () => screenEl.focus());
+
+  document.getElementById('cad').onclick = () => {
+    if (!client) return;
+    [0xFFE3, 0xFFE9, 0xFFFF].forEach(k => client.sendKeyEvent(1, k));
+    [0xFFFF, 0xFFE9, 0xFFE3].forEach(k => client.sendKeyEvent(0, k));
+    screenEl.focus();
+  };
+  // VNC has no clipboard into a text console, so type it key by key (handy for long passwords)
+  document.getElementById('paste').onclick = async () => {
+    if (!client) return;
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch (e) { text = prompt('Text to type into the VM:') || ''; }
+    for (const ch of text) {
+      const cp = ch.codePointAt(0);
+      const ks = ch === '\n' ? 0xFF0D : (cp >= 0x20 && cp <= 0xFF ? cp : 0x01000000 | cp);
+      client.sendKeyEvent(1, ks); client.sendKeyEvent(0, ks);
+      await new Promise(r => setTimeout(r, 15));
+    }
+    screenEl.focus();
+  };
+  document.getElementById('fs').onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen();
+  };
+  fitBox.onchange = rescale;
+  window.addEventListener('resize', rescale);
+  window.addEventListener('beforeunload', () => client && client.disconnect());
+  connect();
+})();
+</script>
+</body>
+</html>

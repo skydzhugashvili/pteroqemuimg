@@ -1,0 +1,12 @@
+{
+  "name": "pve-webvnc",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web VNC console (Guacamole) for the Proxmox VE Pterodactyl egg",
+  "main": "server.js",
+  "license": "MIT",
+  "dependencies": {
+    "guacamole-common-js": "1.6.0",
+    "guacamole-lite": "1.2.0"
+  }
+}
